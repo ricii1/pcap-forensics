@@ -200,8 +200,8 @@ out/flow0001_10.0.0.10_51200-10.0.0.20_80_c2s.bin: 103 bytes
 wrote 1 file(s)
 ```
 
-Existing files are kept unless you add `--force`. The flow number matches `flows`
-for the same `--ip`/`--port` filters.
+Existing files are kept unless you add `--force`. Flow numbers stay globally consistent
+across the capture even when filtered with `--ip` or `--port`.
 
 ### 4. Group RedLine C2 exfiltration targets: `redline`
 
@@ -401,7 +401,7 @@ HTTP `gzip`/`chunked` transfer encodings or custom-encrypted/TLS-wrapped C2 payl
 python3 -m unittest discover -s tests -t .
 ```
 
-The unit tests (63 tests) build synthetic captures in memory—covering capture parsing,
+The unit tests (64 tests) build synthetic captures in memory—covering capture parsing,
 TCP reassembly, ASCII/UTF-16 extraction, stream triage, both RedLine MC-NBFX and HTTP
 SOAP/XML variants, and the bundled `samples/demo.pcap` and `samples/demo_redline.pcap`
 walkthroughs.

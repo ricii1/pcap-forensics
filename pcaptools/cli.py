@@ -132,19 +132,25 @@ def load_flows(args, stats):
             segment = decode(linktype, frame, stats)
             if segment is None:
                 continue
-            ends = ((segment.src, segment.sport), (segment.dst, segment.dport))
-            if args.ip and args.ip not in (ends[0][0], ends[1][0]):
-                continue
-            if args.port is not None and args.port not in (ends[0][1], ends[1][1]):
-                continue
             yield timestamp, segment
 
-    return build_flows(segments())
+    def keep(segment):
+        if args.ip and args.ip not in (segment.src, segment.dst):
+            return False
+        if args.port is not None and args.port not in (segment.sport, segment.dport):
+            return False
+        return True
+
+    predicate = keep if (args.ip or args.port is not None) else None
+    return build_flows(segments(), keep=predicate)
 
 
 def _select_flows(flows, args):
-    """Assign stable 1-based flow numbers and apply --flow / non-empty filtering."""
-    numbered = list(enumerate(flows, 1))
+    """Preserve global 1-based flow numbers and apply --flow / non-empty filtering."""
+    numbered = [
+        (flow.number if flow.number is not None else index, flow)
+        for index, flow in enumerate(flows, 1)
+    ]
     selected_ids = set().union(*args.flow) if args.flow else None
     if selected_ids is not None:
         numbered = [(num, flow) for num, flow in numbered if num in selected_ids]

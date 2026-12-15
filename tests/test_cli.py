@@ -243,6 +243,31 @@ class CliTest(unittest.TestCase):
         self.assertIn(">>> @0        USER analyst", out)
         self.assertIn(">>> @14       PASS hunter2", out)
 
+    def test_ip_and_port_filters_preserve_global_flow_numbers(self):
+        demo = os.path.join(ROOT, "samples", "demo.pcap")
+
+        code, out, _ = self.run_cli("flows", demo, "--port", "4444")
+        self.assertEqual(code, 0)
+        self.assertIn("FLOW 3 ", out)
+        self.assertNotIn("FLOW 1 ", out)
+
+        code, out, _ = self.run_cli("strings", demo, "--port", "21", "--flow", "2", "--interleave")
+        self.assertEqual(code, 0)
+        self.assertIn("FLOW 2 ", out)
+        self.assertIn("USER analyst", out)
+
+        code, out, _ = self.run_cli("strings", demo, "--ip", "10.0.0.30", "--json")
+        self.assertEqual(code, 0)
+        flows_json = json.loads(out)["flows"]
+        self.assertEqual(len(flows_json), 1)
+        self.assertEqual(flows_json[0]["flow"], 3)
+
+        out_dir = self.path("dump_global")
+        code, _, _ = self.run_cli("dump", demo, "--port", "4444", "--direction", "c2s", "--out-dir", out_dir)
+        self.assertEqual(code, 0)
+        name, = os.listdir(out_dir)
+        self.assertTrue(name.startswith("flow0003_"), name)
+
 
 if __name__ == "__main__":
     unittest.main()
