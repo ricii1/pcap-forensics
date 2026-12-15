@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pcap-stream-tools"
-version = "1.0.0"
-description = "Rebuild TCP streams from pcap/pcapng files and print readable strings with byte offsets"
+version = "1.1.0"
+description = "Rebuild TCP streams from pcap/pcapng files, read their strings, group RedLine Stealer C2 data and carve the files it stole"
 readme = "README.md"
 requires-python = ">=3.8"
 license = { text = "MIT" }
