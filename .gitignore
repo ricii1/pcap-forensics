@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# never commit evidence or tool output (except the synthetic demo capture)
+*.pcap
+!samples/demo.pcap
+*.pcapng
+*.cap
+*.bin
+*.json
+*.txt
+out/
