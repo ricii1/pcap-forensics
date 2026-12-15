@@ -8,6 +8,7 @@ dist/
 *.pcap
 !samples/demo.pcap
 !samples/demo_redline.pcap
+!samples/demo_carve.pcap
 *.pcapng
 *.cap
 *.bin
