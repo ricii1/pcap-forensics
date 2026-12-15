@@ -15,6 +15,13 @@ from .extract import VALID_ENCODINGS, find_strings
 from .inspect import describe_stream, format_profile
 from .packet import decode
 from .reassembly import DEFAULT_MAX_GAP, arrival_order, build_flows
+from .redline import (
+    analyze_streams,
+    detect_input_kind,
+    format_report,
+    load_json_reports,
+    looks_like_redline,
+)
 
 logger = logging.getLogger(__name__)
 LABELS = {"c2s": "CLIENT -> SERVER", "s2c": "SERVER -> CLIENT"}
@@ -106,6 +113,16 @@ def build_parser():
                                help="save each rebuilt stream to a file")
     dump.add_argument("--out-dir", required=True, help="folder for the .bin files")
     dump.add_argument("--force", action="store_true", help="overwrite existing files")
+
+    redline = commands.add_parser(
+        "redline", parents=[common],
+        help="group extracted stream strings to identify RedLine C2 exfiltration targets")
+    redline.add_argument("--max-gap-mb", type=_positive, default=DEFAULT_MAX_GAP >> 20,
+                         help="most missing data to zero-fill per stream (default %(default)s)")
+    redline.add_argument("--all-flows", action="store_true",
+                         help="analyze all matched flows even if RedLine markers are absent")
+    redline.add_argument("--json", action="store_true", help="JSON output")
+    redline.add_argument("--out", help="write to this file instead of the screen")
     return parser
 
 
@@ -313,6 +330,135 @@ def run_dump(numbered_flows, args):
     print("wrote %d file(s)" % written)
 
 
+def _redline_reports_from_capture(args, stats):
+    flows = load_flows(args, stats)
+    for reason, count in sorted(stats.items()):
+        print("warning: %s: %d" % (reason, count), file=sys.stderr)
+    numbered = _select_flows(flows, args)
+    if not numbered:
+        return [], "No TCP flow matched. Check --ip / --port / --flow, or run the 'flows' command."
+
+    max_gap = args.max_gap_mb << 20
+    reports = []
+    for number, flow in numbered:
+        c2s = flow.directions["c2s"].assemble(max_gap)
+        s2c = flow.directions["s2c"].assemble(max_gap)
+        if not args.all_flows and not args.flow:
+            if not looks_like_redline(c2s_bytes=c2s.data, s2c_bytes=s2c.data):
+                continue
+        metadata = {
+            "flow": number,
+            "title": _title(number, flow),
+            "client": {"ip": flow.client[0], "port": flow.client[1]},
+            "server": {"ip": flow.server[0], "port": flow.server[1]},
+            "c2s_bytes": len(c2s.data),
+            "s2c_bytes": len(s2c.data),
+        }
+        reports.append(analyze_streams(c2s_bytes=c2s.data, s2c_bytes=s2c.data, metadata=metadata))
+    if not reports:
+        return [], (
+            "No RedLine C2 flow detected. Pass --flow, --port, or --all-flows to inspect "
+            "specific streams."
+        )
+    return reports, None
+
+
+def _redline_reports_from_json(args):
+    entries = load_json_reports(args.capture)
+    selected_ids = set().union(*args.flow) if args.flow else None
+    reports = []
+    for index, entry in enumerate(entries, 1):
+        flow_num = entry.get("flow") or index
+        if selected_ids is not None and flow_num not in selected_ids:
+            continue
+        client = entry.get("client") or {}
+        server = entry.get("server") or {}
+        if args.ip and args.ip not in (client.get("ip"), server.get("ip")):
+            continue
+        if args.port is not None and args.port not in (client.get("port"), server.get("port")):
+            continue
+        c2s_strings = entry["c2s_strings"]
+        s2c_strings = entry["s2c_strings"]
+        if not args.all_flows and not args.flow:
+            c2s_texts = [s["text"] for s in c2s_strings if isinstance(s, dict) and "text" in s]
+            s2c_texts = [s["text"] for s in s2c_strings if isinstance(s, dict) and "text" in s]
+            if not looks_like_redline(c2s_tokens=c2s_texts, s2c_tokens=s2c_texts):
+                continue
+        title = None
+        if client.get("ip") and server.get("ip"):
+            title = "FLOW %d  %s -> %s" % (
+                flow_num,
+                _endpoint((client["ip"], client.get("port", 0))),
+                _endpoint((server["ip"], server.get("port", 0))),
+            )
+        metadata = {
+            "flow": flow_num,
+            "title": title,
+            "client": client,
+            "server": server,
+        }
+        reports.append(analyze_streams(
+            c2s_strings=c2s_strings, s2c_strings=s2c_strings, metadata=metadata,
+        ))
+    if not reports:
+        return [], "No RedLine C2 flow matched in JSON report. Pass --flow or --all-flows."
+    return reports, None
+
+
+def _redline_reports_from_stream_file(args, kind):
+    with open(args.capture, "rb") as handle:
+        raw = handle.read()
+    metadata = {
+        "file": os.path.basename(args.capture),
+        "title": "STREAM  %s (%d bytes)" % (os.path.basename(args.capture), len(raw)),
+    }
+    report = analyze_streams(
+        c2s_bytes=raw,
+        metadata=metadata,
+        is_ascii_export=(kind == "ascii_stream"),
+    )
+    return [report], None
+
+
+def _write_redline(reports, kind, args, out):
+    if args.json:
+        payload = {
+            "source": os.path.basename(args.capture),
+            "input_kind": kind,
+            "reports": reports,
+        }
+        json.dump(payload, out, indent=2)
+        out.write("\n")
+    else:
+        for report in reports:
+            out.write(format_report(report))
+
+
+def run_redline(args, stats):
+    kind = detect_input_kind(args.capture)
+    if kind == "capture":
+        reports, empty_msg = _redline_reports_from_capture(args, stats)
+    elif kind == "json":
+        reports, empty_msg = _redline_reports_from_json(args)
+    else:
+        reports, empty_msg = _redline_reports_from_stream_file(args, kind)
+
+    if empty_msg:
+        print(empty_msg, file=sys.stderr)
+        return 1
+
+    if not args.out:
+        _write_redline(reports, kind, args, sys.stdout)
+        return 0
+
+    if os.path.exists(args.out) and os.path.samefile(args.out, args.capture):
+        raise CaptureError("--out must not be the input file")
+    with open(args.out, "w", encoding="utf-8") as handle:
+        _write_redline(reports, kind, args, handle)
+    print("wrote %s (%d report(s))" % (args.out, len(reports)))
+    return 0
+
+
 COMMANDS = {"flows": run_flows, "strings": run_strings, "dump": run_dump}
 
 
@@ -320,6 +466,10 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     stats = collections.Counter()
     try:
+        if args.command == "redline":
+            code = run_redline(args, stats)
+            sys.stdout.flush()
+            return code
         flows = load_flows(args, stats)
         for reason, count in sorted(stats.items()):
             print("warning: %s: %d" % (reason, count), file=sys.stderr)

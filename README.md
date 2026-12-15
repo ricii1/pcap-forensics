@@ -190,6 +190,29 @@ wrote 1 file(s)
 Existing files are kept unless you add `--force`. The flow number matches `flows`
 for the same `--ip`/`--port` filters.
 
+### 4. Group RedLine C2 exfiltration targets: `redline`
+
+Automatically finds RedLine Stealer WCF/NMF C2 streams in a capture—or reads a
+`pcaptools strings --json` report or Wireshark "Follow TCP Stream" export—and
+groups extracted strings into C2 channel metadata, victim fingerprint, C2
+exfiltration targets (file grabber rules, browser profiles, desktop wallets,
+browser wallet extensions, targeted environment variables/API keys), and
+exfiltrated data (processes, saved credentials, stolen files).
+
+```sh
+python3 -m pcaptools redline capture.pcap
+python3 redline_stream_extract.py capture.pcap --json --out report.json
+python3 redline_stream_extract.py strings_report.json
+python3 redline_stream_extract.py wireshark_follow_stream.txt
+```
+
+`python3 -m pcaptools redline ...` and `python3 redline_stream_extract.py ...` are equivalent.
+Pass `--flow`, `--ip`, `--port`, or `--all-flows` to target specific streams.
+
+> Note: this is a heuristic string and `.NET` Binary Format (MC-NBFX) extractor,
+> not a full WCF decoder. Verify critical findings against the raw stream before
+> reporting.
+
 ## Wireshark and this CLI on the same capture
 
 The task: find what was downloaded on TCP port 3200 and save the file. The capture is

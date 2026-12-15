@@ -13,3 +13,4 @@ dist/
 *.json
 *.txt
 out/
+data/
