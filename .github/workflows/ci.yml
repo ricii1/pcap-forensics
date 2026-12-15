@@ -31,7 +31,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Syntax check
-        run: python -m compileall -q pcaptools tests stream_strings.py redline_stream_extract.py
+        run: python -m compileall -q pcaptools tests samples stream_strings.py redline_stream_extract.py carve_docx.py
 
       - name: Run unit tests
         run: python -m unittest discover -s tests -t . -v
@@ -42,9 +42,14 @@ jobs:
           python stream_strings.py samples/demo.pcap --flow 2 --interleave
           python redline_stream_extract.py samples/demo_redline.pcap
           python redline_stream_extract.py samples/demo_redline.pcap --json > /dev/null
+          python carve_docx.py samples/demo_carve.pcap --text
+          python -m pcaptools carve samples/demo_carve.pcap --out-dir "$RUNNER_TEMP/carved"
+          python -m pcaptools triage samples/demo_carve.pcap --out-dir "$RUNNER_TEMP/case"
+          (cd "$RUNNER_TEMP/case" && sha256sum -c SHA256SUMS)
 
       - name: Verify package installation
         run: |
           python -m pip install .
           pcaptools --version
           pcaptools flows samples/demo.pcap
+          pcaptools carve samples/demo_carve.pcap
