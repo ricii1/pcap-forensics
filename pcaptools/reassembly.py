@@ -43,15 +43,22 @@ class Direction:
     def __init__(self):
         self.isn = None            # sequence number of the SYN, if captured
         self._first_seq = None     # sequence number of the first data captured
+        self._seen_data = False    # True once any payload was observed (even if skipped)
         self._chunks = []          # (position, payload, order) in arrival order
         self._last = None          # (sequence, position) used to unwrap the next one
 
     @property
     def has_data(self):
-        return bool(self._chunks)
+        return self._seen_data or bool(self._chunks)
 
     def starts_at(self, sequence):
         return self._first_seq == sequence
+
+    def note_data(self, sequence):
+        """Record data presence/start sequence without retaining payload bytes."""
+        if self._first_seq is None:
+            self._first_seq = sequence
+        self._seen_data = True
 
     def add(self, sequence, payload, order=None):
         if self._last is None:
@@ -60,6 +67,7 @@ class Direction:
         else:
             position = self._last[1] + _signed32(sequence - self._last[0])
         self._last = (sequence, position)
+        self._seen_data = True
         chunk_order = len(self._chunks) if order is None else order
         self._chunks.append((position, payload, chunk_order))
 
@@ -120,9 +128,10 @@ def _insert(starts, pieces, orders, start, payload, order):
 class Flow:
     """One TCP connection. ``client`` and ``server`` are (address, port)."""
 
-    def __init__(self, client, server, guessed, timestamp):
+    def __init__(self, client, server, guessed, timestamp, number=None):
         self.client, self.server, self.guessed = client, server, guessed
         self.first = self.last = timestamp
+        self.number = number
         self.directions = {"c2s": Direction(), "s2c": Direction()}
 
     def direction_of(self, endpoint):
@@ -136,22 +145,31 @@ class Flow:
         self.guessed = False
 
 
-def build_flows(timed_segments):
-    """Turn ``(timestamp, Segment)`` pairs into Flows, in order of first appearance."""
+def build_flows(timed_segments, keep=None):
+    """Turn ``(timestamp, Segment)`` pairs into Flows, in order of first appearance.
+
+    Every Flow receives its 1-based global ``number`` across the entire capture.
+    When ``keep`` is given (``keep(segment) -> bool``), non-matching flows are
+    still counted for stable global numbering without buffering their payloads.
+    """
     flows, current = [], {}
+    next_number = 0
     for order, (timestamp, segment) in enumerate(timed_segments):
         source = (segment.src, segment.sport)
         target = (segment.dst, segment.dport)
         key = (source, target) if source <= target else (target, source)
         is_syn = bool(segment.flags & SYN)
         first_syn = is_syn and not segment.flags & ACK
+        matched = True if keep is None else bool(keep(segment))
 
         flow = current.get(key)
         if flow is not None and first_syn and _is_new_connection(flow, source, segment.seq):
             flow = None
         if flow is None:
-            flow = _new_flow(source, target, segment, timestamp)
-            flows.append(flow)
+            next_number += 1
+            flow = _new_flow(source, target, segment, timestamp, number=next_number)
+            if matched:
+                flows.append(flow)
             current[key] = flow
 
         if timestamp is not None:
@@ -163,11 +181,14 @@ def build_flows(timed_segments):
         if segment.payload:
             # a SYN uses one sequence number before any data it carries
             sequence = (segment.seq + 1) & 0xFFFFFFFF if is_syn else segment.seq
-            flow.direction_of(source).add(sequence, segment.payload, order)
+            if matched:
+                flow.direction_of(source).add(sequence, segment.payload, order)
+            else:
+                flow.direction_of(source).note_data(sequence)
     return flows
 
 
-def _new_flow(source, target, segment, timestamp):
+def _new_flow(source, target, segment, timestamp, number=None):
     if segment.flags & SYN:
         client = source if not segment.flags & ACK else target
         guessed = False
@@ -175,7 +196,7 @@ def _new_flow(source, target, segment, timestamp):
         client = source if segment.sport >= segment.dport else target
         guessed = True
     server = target if client == source else source
-    return Flow(client, server, guessed, timestamp)
+    return Flow(client, server, guessed, timestamp, number=number)
 
 
 def _is_new_connection(flow, source, sequence):

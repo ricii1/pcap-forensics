@@ -228,8 +228,8 @@ out/flow0001_10.0.0.10_51200-10.0.0.20_80_c2s.bin: 103 bytes
 wrote 1 file(s)
 ```
 
-Existing files are kept unless you add `--force`. The flow number matches `flows`
-for the same `--ip`/`--port` filters.
+Existing files are kept unless you add `--force`. Flow numbers stay globally consistent
+across the capture even when filtered with `--ip` or `--port`.
 
 ### 4. Group RedLine C2 exfiltration targets: `redline`
 
@@ -460,7 +460,7 @@ $ python3 -m pcaptools strings http_with_jpegs.cap --port 3200 \
     --grep '^(GET|Host:|HTTP/|Content-Type|Content-Length)'
 warning: IP fragment: 19
 ==============================================================================
-FLOW 1  10.1.1.101:3200 -> 10.1.1.1:80   2004-11-19 22:29:24.987 .. 2004-11-19 22:29:25.542 UTC
+FLOW 19  10.1.1.101:3200 -> 10.1.1.1:80   2004-11-19 22:29:24.987 .. 2004-11-19 22:29:25.542 UTC
 ------------------------------------------------------------------------------
 CLIENT -> SERVER: 637 bytes
   @0        GET /Websidan/2004-07-SeaWorld/fullsize/DSC07858.JPG HTTP/1.1
@@ -485,7 +485,7 @@ SERVER -> CLIENT: 191777 bytes, 1 file(s) carved
        details: 960x1280
        sha256 : 2e79767d8e87877225e7bc798b93001e0d90f6ab1c62238d55efd77e6daaca54
        md5    : 74da406ca3055d0e56080b796c670ee3
-       saved  : out/flow0001_s2c_off00000262.jpg
+       saved  : out/flow0019_s2c_off00000262.jpg
 ```
 
 The JPEG is 960x1280 and 191515 bytes, the same size as `Content-Length`. Without
@@ -602,7 +602,7 @@ ZIP64, and does not join a file split across several connections.
 python3 -m unittest discover -s tests -t .
 ```
 
-The unit tests (89 tests) build synthetic captures and files in memory—covering
+The unit tests (90 tests) build synthetic captures and files in memory—covering
 capture parsing, TCP reassembly, ASCII/UTF-16 extraction, stream triage, both RedLine
 MC-NBFX and HTTP SOAP/XML variants, carving of every supported format (raw and
 MC-NBFX framed, truncated, damaged, false hits), the `carve` and `triage` commands,
