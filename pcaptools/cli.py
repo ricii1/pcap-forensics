@@ -194,11 +194,34 @@ def _summary(stream):
     return text
 
 
+ANSI_BOLD_RED = "\033[1;31m"
+ANSI_RESET = "\033[0m"
+
+
+def _use_color(stream):
+    """Return True when ``stream`` is an interactive TTY and NO_COLOR is unset."""
+    if os.environ.get("NO_COLOR"):
+        return False
+    try:
+        return bool(stream.isatty())
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def _red_badge(label, use_color):
+    return "%s%s%s" % (ANSI_BOLD_RED, label, ANSI_RESET) if use_color else label
+
+
 def run_flows(numbered_flows, args):
+    use_color = _use_color(sys.stdout)
     for number, flow in numbered_flows:
-        print(_title(number, flow))
+        assembled = {name: flow.directions[name].assemble() for name in ("c2s", "s2c")}
+        badge = ""
+        if looks_like_redline(c2s_bytes=assembled["c2s"].data, s2c_bytes=assembled["s2c"].data):
+            badge = "   " + _red_badge("[SUSPECTED REDLINE]", use_color)
+        print(_title(number, flow) + badge)
         for name in ("c2s", "s2c"):
-            stream = flow.directions[name].assemble()
+            stream = assembled[name]
             details = format_profile(describe_stream(stream.data))
             suffix = "   " + details if details else ""
             print("    %s: %s%s" % (LABELS[name], _summary(stream), suffix))

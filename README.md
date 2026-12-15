@@ -117,8 +117,9 @@ FLOW 4  10.0.0.10:51203 -> 10.0.0.40:443   1970-01-01 00:17:02.500 .. 1970-01-01
 ```
 
 `flows` flags common signatures (`HTTP`, `TLS`, `SSH`, `SMB`, `ZIP`, `GZIP`,
-`JPEG`, `PNG`, `PDF`, `ELF`, `PE`), high-entropy streams, and a short plaintext preview
-so you can pick which `FLOW N` to inspect next.
+`JPEG`, `PNG`, `PDF`, `ELF`, `PE`), high-entropy streams, a short plaintext preview,
+and a bold red `[SUSPECTED REDLINE]` badge (auto-colored on TTYs; disabled when piped
+or when `NO_COLOR` is set) when a flow matches RedLine-family C2 heuristics.
 
 ### 2. Read it: `strings`
 
@@ -400,7 +401,7 @@ HTTP `gzip`/`chunked` transfer encodings or custom-encrypted/TLS-wrapped C2 payl
 python3 -m unittest discover -s tests -t .
 ```
 
-The unit tests (60 tests) build synthetic captures in memory—covering capture parsing,
+The unit tests (63 tests) build synthetic captures in memory—covering capture parsing,
 TCP reassembly, ASCII/UTF-16 extraction, stream triage, both RedLine MC-NBFX and HTTP
 SOAP/XML variants, and the bundled `samples/demo.pcap` and `samples/demo_redline.pcap`
 walkthroughs.

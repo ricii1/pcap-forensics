@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from pcaptools.cli import main
+from pcaptools.cli import ANSI_BOLD_RED, ANSI_RESET, _red_badge, _use_color, main
 from pcaptools.redline import (
     analyze_streams,
     detect_input_kind,
@@ -201,6 +201,22 @@ class RedLineUnitTest(unittest.TestCase):
         self.assertFalse(looks_like_redline(
             c2s_bytes=b"GET /index.html HTTP/1.1\r\nHost: example.com\r\n\r\n",
             s2c_bytes=b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi",
+        ))
+
+    def test_benign_wcf_and_http_get_blog_not_flagged(self):
+        # Legitimate internal .NET WCF service over net.tcp with tempuri.org
+        self.assertFalse(looks_like_redline(
+            c2s_bytes=b"net.tcp://erp.corp.local:808/OrderService http://tempuri.org/IOrderService/GetOrder",
+            s2c_bytes=b"http://tempuri.org/IOrderService/GetOrderResponse <OrderId>1042</OrderId>",
+        ))
+        # Plaintext HTTP GET downloading an article that mentions RedLine keywords
+        self.assertFalse(looks_like_redline(
+            c2s_bytes=b"GET /blog/redline-analysis.html HTTP/1.1\r\nHost: blog.example\r\n\r\n",
+            s2c_bytes=(
+                b"HTTP/1.1 200 OK\r\n\r\n"
+                b"RedLine uses http://tempuri.org/ with ScanBrowsers, ScanWallets, "
+                b"ScanFilesPaths and %USERPROFILE%\\AppData\\Local\\Google\\Chrome\\User Data."
+            ),
         ))
 
     def test_analyze_http_soap_xml_variant(self):
@@ -414,6 +430,40 @@ class RedLineCliTest(unittest.TestCase):
         self.assertEqual(soap_rep["targets"]["file_grabber"][0]["directory"], r"%userprofile%\Desktop")
         self.assertEqual(soap_rep["upload"]["stolen_cookies"], {"Firefox (demo.default-release)": 2})
         self.assertEqual(soap_rep["upload"]["stolen_files"], [r"C:\Users\demo_user\Documents\invoice-demo.docx"])
+
+    def test_flows_marks_suspected_redline_without_ansi_on_non_tty(self):
+        demo = os.path.join(ROOT, "samples", "demo_redline.pcap")
+        code, out, err = self.run_cli("flows", demo)
+        self.assertEqual(code, 0, err)
+        flow_lines = [line for line in out.splitlines() if line.startswith("FLOW ")]
+        self.assertEqual(len(flow_lines), 3)
+        self.assertNotIn("[SUSPECTED REDLINE]", flow_lines[0])
+        self.assertIn("[SUSPECTED REDLINE]", flow_lines[1])
+        self.assertIn("[SUSPECTED REDLINE]", flow_lines[2])
+        self.assertNotIn("\033[", out)
+
+    def test_auto_color_respects_tty_and_no_color(self):
+        class FakeTty:
+            def isatty(self):
+                return True
+
+        old_no_color = os.environ.pop("NO_COLOR", None)
+        try:
+            self.assertTrue(_use_color(FakeTty()))
+            self.assertFalse(_use_color(io.StringIO()))
+            self.assertEqual(
+                _red_badge("[SUSPECTED REDLINE]", True),
+                ANSI_BOLD_RED + "[SUSPECTED REDLINE]" + ANSI_RESET,
+            )
+            self.assertEqual(_red_badge("[SUSPECTED REDLINE]", False), "[SUSPECTED REDLINE]")
+
+            os.environ["NO_COLOR"] = "1"
+            self.assertFalse(_use_color(FakeTty()))
+        finally:
+            if old_no_color is None:
+                os.environ.pop("NO_COLOR", None)
+            else:
+                os.environ["NO_COLOR"] = old_no_color
 
 
 if __name__ == "__main__":

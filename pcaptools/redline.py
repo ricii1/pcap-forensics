@@ -269,8 +269,17 @@ def _blob_from_tokens(tokens):
 
 
 def looks_like_redline(c2s_bytes=b"", s2c_bytes=b"", c2s_tokens=None, s2c_tokens=None):
-    """Return True if a flow contains strong RedLine Stealer C2 indicators."""
+    """Return True if a flow contains strong RedLine-family C2 indicators.
+
+    Requires both WCF C2 framing and stealer-specific payload/config indicators
+    (or overwhelming stealer artifacts on partial captures) to avoid false
+    positives on benign enterprise .NET WCF services and HTTP GET downloads.
+    """
     try:
+        # RedLine C2 uses net.tcp:// or HTTP POST, never HTTP GET.
+        if c2s_bytes and c2s_bytes.lstrip().startswith(b"GET "):
+            return False
+
         haystack = "\n".join(part for part in (
             _blob_from_bytes(c2s_bytes),
             _blob_from_bytes(s2c_bytes),
@@ -279,24 +288,32 @@ def looks_like_redline(c2s_bytes=b"", s2c_bytes=b"", c2s_tokens=None, s2c_tokens
         ) if part)
         if not haystack:
             return False
-        score = 0
-        if "net.tcp://" in haystack:
-            score += 2
-        if "tempuri.org/Contract/" in haystack or "http://tempuri.org/" in haystack:
-            score += 2
-        if re.search(r"Contract/MSValue\d+", haystack):
-            score += 2
-        if any(tag in haystack for tag in ("ScanningArgs", "ScanFilesPaths", "ScanBrowsers", "ScanWallets")):
-            score += 2
+
+        has_wcf = (
+            "net.tcp://" in haystack
+            or "http://tempuri.org/" in haystack
+            or "SOAPAction:" in haystack
+            or "<s:Envelope" in haystack
+        )
+
+        stealer_score = 0
         if _FILE_GRABBER_RE.search(haystack):
-            score += 2
+            stealer_score += 2
         if _WALLET_EXT_RE.search(haystack):
-            score += 2
+            stealer_score += 2
+        if any(tag in haystack for tag in (
+            "ScanningArgs", "ScanFilesPaths",
+            "ScanChromeBrowsersPaths", "ScanGeckoBrowsersPaths",
+        )):
+            stealer_score += 2
+        if "ScanBrowsers" in haystack and "ScanWallets" in haystack:
+            stealer_score += 2
         if re.search(r"%USERPROFILE%\\AppData\\(?:Local|Roaming)\\", haystack, re.IGNORECASE):
-            score += 1
+            stealer_score += 1
         if "ID: " in haystack and "CommandLine: " in haystack:
-            score += 1
-        return score >= 3
+            stealer_score += 1
+
+        return (has_wcf and stealer_score >= 2) or stealer_score >= 4
     except Exception as error:
         logger.debug("RedLine detection check failed: %s", error)
         return False
