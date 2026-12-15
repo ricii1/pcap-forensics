@@ -4,9 +4,10 @@ __pycache__/
 build/
 dist/
 
-# never commit evidence or tool output (except the synthetic demo capture)
+# never commit evidence or tool output (except the synthetic demo captures)
 *.pcap
 !samples/demo.pcap
+!samples/demo_redline.pcap
 *.pcapng
 *.cap
 *.bin

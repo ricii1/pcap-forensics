@@ -391,6 +391,30 @@ class RedLineCliTest(unittest.TestCase):
             self.assertIn("198.51.100.25:12432", done.stdout)
             self.assertIn("Metamask, Phantom", done.stdout)
 
+    def test_bundled_demo_redline_pcap(self):
+        demo = os.path.join(ROOT, "samples", "demo_redline.pcap")
+        self.assertTrue(os.path.isfile(demo))
+
+        code, out, err = self.run_cli("redline", demo, "--json")
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(len(data["reports"]), 2)
+
+        nbfx_rep, soap_rep = data["reports"]
+        self.assertEqual(nbfx_rep["source"]["flow"], 2)
+        self.assertEqual(nbfx_rep["c2"]["transport"], "net.tcp (MC-NBFX)")
+        self.assertEqual(nbfx_rep["c2"]["endpoint"], "198.51.100.25:12432")
+        self.assertEqual(nbfx_rep["victim"]["hostname"], "DESKTOP-DEMO01")
+        self.assertEqual(nbfx_rep["targets"]["desktop_wallets"], ["Armory", "Electrum", "Exodus"])
+        self.assertEqual(nbfx_rep["upload"]["stolen_files"], [r"C:\Users\analyst\Documents\q4-budget.docx"])
+
+        self.assertEqual(soap_rep["source"]["flow"], 3)
+        self.assertEqual(soap_rep["c2"]["transport"], "HTTP SOAP/XML")
+        self.assertEqual(soap_rep["c2"]["endpoint"], "203.0.113.50:55123")
+        self.assertEqual(soap_rep["targets"]["file_grabber"][0]["directory"], r"%userprofile%\Desktop")
+        self.assertEqual(soap_rep["upload"]["stolen_cookies"], {"Firefox (demo.default-release)": 2})
+        self.assertEqual(soap_rep["upload"]["stolen_files"], [r"C:\Users\demo_user\Documents\invoice-demo.docx"])
+
 
 if __name__ == "__main__":
     unittest.main()

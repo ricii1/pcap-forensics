@@ -100,8 +100,8 @@ _EMAIL_RE = re.compile(
 _FRAMING_JUNK_RE = re.compile(r"^(?:[DEF][#%'\";)!?\-\.,\sDEF]{0,6}|E[A-Z0-9]E?)$")
 _WALLET_EXT_RE = re.compile(r"([a-p]{32})\|([A-Za-z0-9 _-]{2,36})")
 _FILE_GRABBER_RE = re.compile(
-    r"(%(?:userprofile|appdata|localappdata|desktop|documents)%\\[^|\x00-\x1f\r\n]{1,120})"
-    r"\|([^|\x00-\x1f\r\n]{1,200})\|(\d+)",
+    r"(%(?:userprofile|appdata|localappdata|desktop|documents)%\\[^|\x00-\x1f\r\n<>]{1,120})"
+    r"\|([^|\x00-\x1f\r\n<>]{1,200})\|(\d+)",
     re.IGNORECASE,
 )
 

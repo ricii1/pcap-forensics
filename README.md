@@ -13,8 +13,11 @@ Python 3.8 or newer. Standard library only, nothing to install.
 - This tool rebuilds each direction of each connection first, then prints only the
   readable runs (ASCII and UTF-16LE/BE) and where they sit in the stream.
 
-It does not decode any protocol, so it works on whatever travels in clear text:
-HTTP, FTP, SMTP, TLS handshake names, custom command-and-control protocols.
+The core commands (`flows`, `strings`, `dump`) do not decode any protocol, so they
+work on whatever travels in clear text: HTTP, FTP, SMTP, TLS handshake names, custom
+command-and-control protocols. On top of that engine, `redline`
+(`redline_stream_extract.py`) provides a heuristic case-study extractor that groups
+RedLine Stealer C2 streams into targets and exfiltrated data.
 
 ## Get it
 
@@ -28,9 +31,17 @@ Optional, to get a `pcaptools` command: `pip install .`
 
 ## Sample data
 
-The repository includes a ~3 KB synthetic capture at `samples/demo.pcap` so you can
-run every example immediately after cloning. All addresses (`10.0.0.x`) and payloads
-are fictional, no real traffic or sensitive data is stored in the repository.
+The repository includes two small synthetic captures—all addresses (`10.0.0.x`,
+`198.51.100.x`, `203.0.113.x`) and payloads are fictional, and no real traffic or
+malware is stored in the repository:
+
+- `samples/demo.pcap` (~3 KB) — general TCP reassembly, UTF-16LE/BE, lost segments,
+  interleaved conversation, and TLS triage:
+- `samples/demo_redline.pcap` (~6 KB) — RedLine Stealer C2 walkthrough with benign
+  HTTP noise (`FLOW 1`), a synthetic `net.tcp (MC-NBFX)` C2 session (`FLOW 2`), and
+  a synthetic `HTTP SOAP/XML` C2 session (`FLOW 3`).
+
+Flows in `samples/demo.pcap`:
 
 | Flow | Endpoints | What it demonstrates |
 |---|---|---|
@@ -84,7 +95,8 @@ Every null byte (`0x00`) and binary framing byte renders as a dot `.`, breaking 
 
 ## How to use
 
-A usual session has three steps.
+A usual session has three core steps (`flows`, `strings`, `dump`), plus an optional
+RedLine Stealer C2 extractor (`redline`).
 
 ### 1. Find the connection: `flows`
 
@@ -192,26 +204,59 @@ for the same `--ip`/`--port` filters.
 
 ### 4. Group RedLine C2 exfiltration targets: `redline`
 
-Automatically finds RedLine Stealer WCF/NMF C2 streams in a capture—or reads a
-`pcaptools strings --json` report or Wireshark "Follow TCP Stream" export—and
-groups extracted strings into C2 channel metadata, victim fingerprint, C2
-exfiltration targets (file grabber rules, browser profiles, desktop wallets,
-browser wallet extensions, targeted environment variables/API keys), and
-exfiltrated data (processes, saved credentials, stolen files).
+Automatically locates RedLine Stealer C2 streams in a capture—or reads a
+`pcaptools strings --json` report or Wireshark *Follow TCP Stream* (ASCII/raw)
+export—and groups extracted strings into four sections:
+
+1. **C2 channel** — transport (`net.tcp (MC-NBFX)` or `HTTP SOAP/XML`), C2 endpoint,
+   ordered WCF RPC calls, authorization token, and enabled `Scan*` modules.
+2. **Victim fingerprint** — hardware ID, timezone, OS, screen size, CPU, RAM,
+   antivirus, username, hostname, hollowed execution path (`FileLocation`), external
+   IP/location, release ID, and screenshot presence (raw or base64 PNG).
+3. **Exfiltration targets sent by C2** — file-grabber rules & patterns, Chromium
+   browser profiles, Gecko/other browsers, non-browser apps, desktop crypto wallets,
+   browser wallet extensions (with unique extension ID counts), and targeted
+   environment variables / API keys.
+4. **Victim upload / exfiltrated data** — running process count & suspicious command
+   lines (e.g., PowerShell / `cmd.exe` loaders), saved browser credentials, stolen
+   cookie counts per browser/profile, URLs/emails, stolen file paths, and embedded
+   ZIP/OOXML or PDF content markers.
 
 ```sh
-python3 -m pcaptools redline capture.pcap
-python3 redline_stream_extract.py capture.pcap --json --out report.json
+python3 -m pcaptools redline samples/demo_redline.pcap
+python3 redline_stream_extract.py samples/demo_redline.pcap --json --out report.json
 python3 redline_stream_extract.py strings_report.json
 python3 redline_stream_extract.py wireshark_follow_stream.txt
 ```
 
 `python3 -m pcaptools redline ...` and `python3 redline_stream_extract.py ...` are equivalent.
-Pass `--flow`, `--ip`, `--port`, or `--all-flows` to target specific streams.
 
-> Note: this is a heuristic string and `.NET` Binary Format (MC-NBFX) extractor,
-> not a full WCF decoder. Verify critical findings against the raw stream before
-> reporting.
+| Option | Meaning |
+|---|---|
+| `--ip A`, `--port N` | only connections with this IPv4/IPv6 address or TCP port |
+| `--flow SPEC` | only these 1-based flow number(s) from `flows` (e.g. `72`, `1,3-5`) |
+| `--all-flows` | analyze all matched flows even if RedLine auto-detection does not trigger |
+| `--max-gap-mb N` | most missing data to zero-fill per stream (default 64) |
+| `--json` | machine-readable JSON output |
+| `--out FILE` | write report to a file (refuses to overwrite the input file) |
+
+#### Validation across public RedLine captures
+
+Tested against four public real-world RedLine Stealer captures spanning 2023–2024
+(Unit 42 and [Malware-Traffic-Analysis.net](https://www.malware-traffic-analysis.net/)),
+plus three non-RedLine malware captures as negative controls. None of these malware
+captures are stored in this repository.
+
+| Public capture | Transport | Auto-detected C2 flow | Key extracted targets & uploads |
+|---|---|---|---|
+| Unit 42 Wireshark Quiz (Jul 2023) | `net.tcp (MC-NBFX)` | `FLOW 72` (`194.26.135.119:12432`, `MSValue1..3`) | 2 file-grabber rules, 36 Chromium, 8 Gecko, 4 apps, 10 desktop wallets, 32 extensions (31 unique), 77 env vars; 25 processes (PowerShell loader), Edge credentials, stolen `.docx` (OOXML), PNG |
+| MTA `2023-03-02` (Rig EK -> RedLine) | `net.tcp (MC-NBFX)` | `FLOW 4` (`62.204.41.175:44271`, `MSValue1..3`) | 2 file-grabber rules, 36 Chromium, 8 Gecko, 4 apps, 32 extensions, 77 env vars; Win 7 Pro x64, 12 processes (`cmd.exe` loaders), PNG |
+| MTA `2024-10-07` (RedLine post-infection) | `net.tcp (MC-NBFX)` | `FLOW 1` (`204.10.160.224:27667`, `Field1..3`) | 2 file-grabber rules, 54 Chromium, 24 Gecko/other browsers, 5 apps, 22 desktop wallets, 277 extensions, 77 env vars; `RegSvcs.exe`, `DESKTOP-WIN10PC`, Firefox credentials, 49 Edge cookies, PNG |
+| MTA `2024-10-23` (RedLine infection) | `HTTP SOAP/XML` | `FLOW 1` (`188.190.10.10:55123`, `CheckConnect`..`GetUpdates`) | 9 enabled `Scan*` modules, 2 file-grabber rules, 36 Chromium, 8 Gecko, 4 apps; `RegSvcs.exe`, external IP/location, `ReleaseID`, 38 processes, Firefox/Thunderbird cookies, stolen `.txt` & `.docx` (base64 OOXML), base64 PNG |
+| MTA `2024-10-07` negative controls (Formbook, Astaroth/Guildma, unidentified) | — | **0 / 3 false positives** (exit code 1) | Correctly rejected as non-RedLine traffic |
+
+> Note: `redline` is a heuristic string, MC-NBFX, and SOAP/XML extractor—not a full
+> WCF decoder. Confirm critical findings against the raw stream before reporting.
 
 ## Wireshark and this CLI on the same capture
 
@@ -325,6 +370,8 @@ The tool states what is missing instead of silently joining the pieces.
 - IPv4 and IPv6
 - out-of-order and retransmitted segments; for overlaps the first copy captured wins
 - sequence number wraparound, and a port pair reused by a new connection
+- RedLine Stealer C2 grouping for both `net.tcp://` (MC-NBFX) and `HTTP SOAP/XML`
+  variants, from `.pcap`/`.pcapng`, `strings --json`, or Wireshark ASCII/raw exports
 
 ## Reading the results honestly
 
@@ -342,9 +389,10 @@ The tool states what is missing instead of silently joining the pieces.
 
 ## Limitations
 
-TCP only. No IP fragment reassembly, no TLS decryption, no protocol decoding, no live
-capture. Streams are rebuilt in memory, so filter very large captures with `--ip` or
-`--port`.
+TCP only. No IP fragment reassembly, no TLS decryption, no general protocol decoding,
+and no live capture. Streams are rebuilt in memory, so filter very large captures with
+`--ip` or `--port`. The `redline` subcommand is heuristic and does not decode
+HTTP `gzip`/`chunked` transfer encodings or custom-encrypted/TLS-wrapped C2 payloads.
 
 ## Tests
 
@@ -352,8 +400,10 @@ capture. Streams are rebuilt in memory, so filter very large captures with `--ip
 python3 -m unittest discover -s tests -t .
 ```
 
-The unit tests build their own synthetic captures in memory and also verify the
-bundled `samples/demo.pcap` walkthrough.
+The unit tests (60 tests) build synthetic captures in memory—covering capture parsing,
+TCP reassembly, ASCII/UTF-16 extraction, stream triage, both RedLine MC-NBFX and HTTP
+SOAP/XML variants, and the bundled `samples/demo.pcap` and `samples/demo_redline.pcap`
+walkthroughs.
 
 ## Use responsibly
 
