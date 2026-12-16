@@ -59,7 +59,7 @@ malware is stored in the repository:
 - `samples/demo_carve.pcap` (~7 KB) — file carving: an HTTP download of a PDF
   (`FLOW 1`) and a RedLine-style `net.tcp` upload (`FLOW 2`) of a screenshot PNG and a
   DOCX, each split over two MC-NBFX byte records like the real malware does.
-  `python3 samples/make_demo_carve.py` rebuilds it byte for byte.
+  `python3 samples/make_demo_carve.py` rebuilds it from scratch.
 
 Flows in `samples/demo.pcap`:
 

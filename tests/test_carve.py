@@ -1,18 +1,27 @@
 """Tests for file carving (pcaptools.carve) and the carve / triage commands."""
+import collections
 import contextlib
 import hashlib
 import io
 import json
+import logging
 import os
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
+import zlib
 
+from pcaptools.capture import CaptureError, read_packets
 from pcaptools.carve import INCOMPLETE, INVALID, OK, DAMAGED, carve, document_text
 from pcaptools.cli import main
+from pcaptools.packet import decode
+from pcaptools.reassembly import build_flows
 from tests import builders as b
+
+logger = logging.getLogger(__name__)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOC_TEXT = "Quarterly numbers: do not share.\nSecond line."
@@ -20,6 +29,99 @@ DOC_TEXT = "Quarterly numbers: do not share.\nSecond line."
 
 def _sha256(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def _canonical_png(data):
+    """Return PNG structure with decompressed IDAT scanlines (independent of zlib version)."""
+    try:
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("invalid PNG signature")
+        pos, chunks, idat_parts = 8, [], []
+        while pos < len(data):
+            length, kind = struct.unpack(">I4s", data[pos:pos + 8])
+            body = data[pos + 8:pos + 8 + length]
+            stored_crc, = struct.unpack(">I", data[pos + 8 + length:pos + 12 + length])
+            if (zlib.crc32(kind + body) & 0xFFFFFFFF) != stored_crc:
+                raise ValueError("CRC mismatch in PNG chunk %r" % kind)
+            if kind == b"IDAT":
+                idat_parts.append(body)
+            else:
+                chunks.append((kind, body))
+            pos += 12 + length
+        return (chunks, zlib.decompress(b"".join(idat_parts)))
+    except (struct.error, zlib.error, ValueError) as error:
+        logger.error("Failed to canonicalize PNG payload: %s", error)
+        raise
+
+
+def _canonical_zip(data):
+    """Return ZIP member metadata and uncompressed contents (independent of zlib version)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data), "r") as archive:
+            return [(info.filename, info.date_time, archive.read(info.filename))
+                    for info in archive.infolist()]
+    except (zipfile.BadZipFile, OSError, KeyError) as error:
+        logger.error("Failed to canonicalize ZIP payload: %s", error)
+        raise
+
+
+def _canonical_stream(data):
+    """Separate a TCP stream into its non-carved skeleton and zlib-normalized carved files."""
+    items = carve(data, text=True)
+    skeleton = bytearray()
+    cursor = 0
+    canonical_items = []
+    for index, item in enumerate(items):
+        span_start = item.records[0][0] if item.framing == "nbfx" and item.records else item.offset
+        skeleton += data[cursor:span_start]
+        skeleton += b"<CARVED:%d>" % index
+        cursor = item.end
+        if item.kind == "png":
+            payload = _canonical_png(item.content)
+        elif item.kind in ("zip", "docx", "xlsx", "pptx"):
+            payload = _canonical_zip(item.content)
+        else:
+            payload = item.content
+        canonical_items.append((
+            item.kind,
+            item.status,
+            item.framing,
+            item.name_hint,
+            item.details,
+            [record for _, record, _ in item.records],
+            item.text,
+            payload,
+        ))
+    skeleton += data[cursor:]
+    return bytes(skeleton), canonical_items
+
+
+def _capture_signature(path):
+    """Reassemble a capture and return a zlib-independent canonical signature of all flows."""
+    stats = collections.Counter()
+    try:
+        segments = []
+        for timestamp, linktype, frame in read_packets(path, stats):
+            segment = decode(linktype, frame, stats)
+            if segment is not None:
+                segments.append((timestamp, segment))
+        flows = build_flows(segments)
+    except (CaptureError, OSError) as error:
+        logger.error("Failed to read capture %s: %s", path, error)
+        raise
+    signature = []
+    for flow in flows:
+        c2s = flow.directions["c2s"].assemble().data
+        s2c = flow.directions["s2c"].assemble().data
+        signature.append((
+            flow.number,
+            flow.client,
+            flow.server,
+            flow.guessed,
+            _canonical_stream(c2s),
+            _canonical_stream(s2c),
+        ))
+    return dict(stats), signature
 
 
 class CarveRawTest(unittest.TestCase):
@@ -275,8 +377,12 @@ class TriageCommandTest(unittest.TestCase):
         frames = make_demo_carve.http_flow() + b.stream_frames(
             make_demo_carve.c2_upload(), make_demo_carve.C2_CLIENT, make_demo_carve.C2_SERVER,
             isn_c=70000, isn_s=90000, response=make_demo_carve.c2_config())
-        with open(self.demo, "rb") as handle:
-            self.assertEqual(handle.read(), b.pcap(frames))
+        rebuilt = os.path.join(self.tmp, "rebuilt_demo_carve.pcap")
+        with open(rebuilt, "wb") as handle:
+            handle.write(b.pcap(frames))
+        # Compare canonicalized flows and decompressed PNG/DOCX payloads because
+        # zlib DEFLATE output can differ by a few bytes across zlib versions.
+        self.assertEqual(_capture_signature(self.demo), _capture_signature(rebuilt))
 
     def test_triage_demo(self):
         out_dir = os.path.join(self.tmp, "case")
